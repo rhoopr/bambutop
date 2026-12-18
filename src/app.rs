@@ -6,7 +6,7 @@
 
 use crate::config::NotificationConfig;
 use crate::mqtt::{MqttEvent, SharedPrinterState};
-use crate::printer::{GcodeState, PrinterState};
+use crate::printer::{GcodeState, PrinterState, HMS_SEVERITY_INFO};
 use anyhow::{bail, Result};
 use std::collections::{HashSet, VecDeque};
 #[cfg(test)]
@@ -506,8 +506,9 @@ impl App {
             && new_gcode == GcodeState::Failed
             && old_gcode != GcodeState::Failed;
 
-        // Find new HMS error messages (only allocate when there are actually new codes)
-        let new_hms_messages: Vec<String> = if old_hms_received {
+        // Find new HMS alerts as (message, severity) pairs
+        // (only allocate when there are actually new codes)
+        let new_hms_messages: Vec<(String, u8)> = if old_hms_received {
             let old_codes: HashSet<u32> = self.cached_snapshots[printer_index]
                 .hms_errors
                 .iter()
@@ -517,7 +518,7 @@ impl App {
                 .hms_errors
                 .iter()
                 .filter(|e| !old_codes.contains(&e.code))
-                .map(|e| e.message.to_string())
+                .map(|e| (e.message.to_string(), e.severity))
                 .collect()
         } else {
             Vec::new()
@@ -563,8 +564,14 @@ impl App {
             }
         }
 
-        for message in &new_hms_messages {
+        for (message, severity) in &new_hms_messages {
             let msg = format!("{printer_name}: {message}");
+            // Informational alerts (e.g. maintenance reminders) get a quiet
+            // toast and no desktop notification.
+            if *severity == HMS_SEVERITY_INFO {
+                self.add_toast(&msg, ToastSeverity::Info);
+                continue;
+            }
             self.add_toast(&msg, ToastSeverity::Warning);
             if self.notifications.errors {
                 crate::notifications::send("HMS Alert", &msg);
@@ -661,14 +668,14 @@ mod tests {
 
     mod notification_tests {
         use super::*;
-        use crate::printer::HmsError;
+        use crate::printer::{HmsError, HMS_SEVERITY_INFO, HMS_SEVERITY_WARNING};
         use std::borrow::Cow;
 
-        fn make_hms_error(code: u32, message: &'static str) -> HmsError {
+        fn make_hms_error(code: u32, severity: u8, message: &'static str) -> HmsError {
             HmsError {
                 code,
                 module: 0,
-                severity: 0,
+                severity,
                 message: Cow::Borrowed(message),
                 received_at: Instant::now(),
             }
@@ -724,8 +731,11 @@ mod tests {
         fn new_hms_error_generates_warning_toast() {
             let mut app = create_test_app();
             app.cached_snapshots[0].hms_received = true;
-            app.printers[0].lock().expect("lock").hms_errors =
-                vec![make_hms_error(0x0500_0200, "Filament may be tangled")];
+            app.printers[0].lock().expect("lock").hms_errors = vec![make_hms_error(
+                0x0002_0001,
+                HMS_SEVERITY_WARNING,
+                "Filament may be tangled",
+            )];
             app.check_state_notifications(0);
             assert_eq!(app.toasts.len(), 1);
             assert_eq!(app.toasts[0].severity, ToastSeverity::Warning);
@@ -733,9 +743,25 @@ mod tests {
         }
 
         #[test]
+        fn new_info_hms_alert_generates_info_toast() {
+            let mut app = create_test_app();
+            app.cached_snapshots[0].hms_received = true;
+            app.printers[0].lock().expect("lock").hms_errors = vec![make_hms_error(
+                0x0003_0002,
+                HMS_SEVERITY_INFO,
+                "Threaded rods need lubrication now.",
+            )];
+            app.check_state_notifications(0);
+            assert_eq!(app.toasts.len(), 1);
+            assert_eq!(app.toasts[0].severity, ToastSeverity::Info);
+            assert!(app.toasts[0].message.contains("lubrication"));
+        }
+
+        #[test]
         fn existing_hms_error_does_not_re_notify() {
             let mut app = create_test_app();
-            let error = make_hms_error(0x0500_0200, "Filament may be tangled");
+            let error =
+                make_hms_error(0x0002_0001, HMS_SEVERITY_WARNING, "Filament may be tangled");
             app.cached_snapshots[0].hms_received = true;
             app.cached_snapshots[0].hms_errors = vec![error.clone()];
             app.printers[0].lock().expect("lock").hms_errors = vec![error];
@@ -746,8 +772,11 @@ mod tests {
         #[test]
         fn no_hms_toast_before_first_hms_report() {
             let mut app = create_test_app();
-            app.printers[0].lock().expect("lock").hms_errors =
-                vec![make_hms_error(0x0700_0100, "AMS warning")];
+            app.printers[0].lock().expect("lock").hms_errors = vec![make_hms_error(
+                0x0002_0001,
+                HMS_SEVERITY_WARNING,
+                "AMS warning",
+            )];
             app.check_state_notifications(0);
             assert!(app.toasts.is_empty());
         }

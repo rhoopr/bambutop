@@ -1306,11 +1306,19 @@ fn parse_hex_color(hex: &str) -> Option<(u8, u8, u8)> {
     Some((r, g, b))
 }
 
+/// HMS severity for informational and maintenance alerts.
+pub(crate) const HMS_SEVERITY_INFO: u8 = 0;
+/// HMS severity for warnings.
+pub(crate) const HMS_SEVERITY_WARNING: u8 = 1;
+/// HMS severity for errors, and for levels we don't recognize.
+pub(crate) const HMS_SEVERITY_ERROR: u8 = 2;
+
+/// Decodes severity from bits 16..23 of an HMS code (3 = info, 2 = warning).
 fn hms_severity(code: u32) -> u8 {
     match (code >> 16) & HMS_BYTE_MASK {
-        3 => 0, // informational/maintenance
-        2 => 1, // warning
-        _ => 2, // error or unknown
+        3 => HMS_SEVERITY_INFO,
+        2 => HMS_SEVERITY_WARNING,
+        _ => HMS_SEVERITY_ERROR,
     }
 }
 
@@ -1327,27 +1335,44 @@ pub(crate) const MODEL_H2D: &str = "Bambu Lab H2D";
 pub(crate) const MODEL_H2D_PRO: &str = "Bambu Lab H2D Pro";
 pub(crate) const MODEL_UNKNOWN: &str = "Bambu Printer";
 
+/// Serial number prefixes and the models they identify.
+///
+/// From: https://wiki.bambulab.com/en/general/find-sn
+/// Note: 01P/01S are counterintuitively swapped (01P=P1S, 01S=P1P).
+const SERIAL_PREFIXES: &[(&str, &str)] = &[
+    ("01P", MODEL_P1S),
+    ("01S", MODEL_P1P),
+    ("22E", MODEL_P2S),
+    ("00M", MODEL_X1C),
+    ("03W", MODEL_X1E),
+    ("030", MODEL_A1_MINI),
+    ("039", MODEL_A1),
+    ("31B", MODEL_H2C),
+    ("093", MODEL_H2S),
+    ("094", MODEL_H2D),
+    ("239", MODEL_H2D_PRO),
+];
+
 fn model_from_serial(serial: &str) -> &'static str {
     if serial.len() < 3 {
         return MODEL_UNKNOWN;
     }
 
-    // Prefixes from: https://wiki.bambulab.com/en/general/find-sn
-    // Note: 01P/01S are counterintuitively swapped (01P=P1S, 01S=P1P)
-    match &serial[..3] {
-        "01P" => MODEL_P1S,
-        "01S" => MODEL_P1P,
-        "22E" => MODEL_P2S,
-        "00M" => MODEL_X1C,
-        "03W" => MODEL_X1E,
-        "030" => MODEL_A1_MINI,
-        "039" => MODEL_A1,
-        "31B" => MODEL_H2C,
-        "093" => MODEL_H2S,
-        "094" => MODEL_H2D,
-        "239" => MODEL_H2D_PRO,
-        _ => MODEL_UNKNOWN,
-    }
+    let prefix = &serial[..3];
+    SERIAL_PREFIXES
+        .iter()
+        .find(|(p, _)| *p == prefix)
+        .map_or(MODEL_UNKNOWN, |(_, model)| model)
+}
+
+/// Returns the three-character serial prefix for a model name, if known.
+///
+/// Bambu Studio names its per-model HMS tables after this prefix.
+pub(crate) fn serial_prefix_for_model(model: &str) -> Option<&'static str> {
+    SERIAL_PREFIXES
+        .iter()
+        .find(|(_, m)| *m == model)
+        .map(|(prefix, _)| *prefix)
 }
 
 /// Returns true if the printer model has a chamber temperature sensor.
@@ -1401,10 +1426,10 @@ mod tests {
 
     #[test]
     fn decodes_hms_severity_from_code() {
-        assert_eq!(hms_severity(0x0003_0002), 0);
-        assert_eq!(hms_severity(0x0002_0001), 1);
-        assert_eq!(hms_severity(0x0001_0001), 2);
-        assert_eq!(hms_severity(0x0099_0001), 2);
+        assert_eq!(hms_severity(0x0003_0002), HMS_SEVERITY_INFO);
+        assert_eq!(hms_severity(0x0002_0001), HMS_SEVERITY_WARNING);
+        assert_eq!(hms_severity(0x0001_0001), HMS_SEVERITY_ERROR);
+        assert_eq!(hms_severity(0x0099_0001), HMS_SEVERITY_ERROR);
     }
 
     mod speed_level_to_percent_tests {
@@ -1835,19 +1860,20 @@ mod tests {
         fn parses_hms_errors() {
             let mut state = PrinterState::default();
 
-            // The attr identifies the module; severity comes from code.
-            // module = (attr >> 24) & 0xFF
-            // code bits 16..23 encode severity.
+            // The attr identifies the module: module = (attr >> 24) & 0xFF.
+            // Severity comes from code bits 16..23 (2 = warning, 3 = info).
+            // Module IDs 1 and 2 are not real, so no installed Bambu Studio
+            // table can match and both alerts use the fallback text.
             let msg = MqttMessage {
                 print: Some(PrintReport {
                     hms: Some(vec![
                         HmsReport {
-                            attr: 0x0102_0000, // module 1, severity 2
-                            code: 0x0700_0001, // AMS: Filament runout
+                            attr: 0x0102_0000, // module 1
+                            code: 0x0002_0001, // warning
                         },
                         HmsReport {
-                            attr: 0x0201_0000, // module 2, severity 1
-                            code: 0x9999_9999, // Unknown code
+                            attr: 0x0201_0000, // module 2
+                            code: 0x9999_9999, // unknown level, treated as error
                         },
                     ]),
                     ..Default::default()
@@ -1857,15 +1883,19 @@ mod tests {
             state.update_from_message(&msg);
 
             assert_eq!(state.hms_errors.len(), 2);
-            assert_eq!(state.hms_errors[0].code, 0x0700_0001);
+            assert_eq!(state.hms_errors[0].code, 0x0002_0001);
             assert_eq!(state.hms_errors[0].module, 1);
-            assert_eq!(state.hms_errors[0].severity, 2);
-            assert!(state.hms_errors[0].message.contains("0102000007000001"));
+            assert_eq!(state.hms_errors[0].severity, 1);
+            assert_eq!(
+                state.hms_errors[0].message,
+                "HMS alert (0102-0000-0002-0001)"
+            );
             assert_eq!(state.hms_errors[1].module, 2);
             assert_eq!(state.hms_errors[1].severity, 2);
-            assert!(state.hms_errors[1]
-                .message
-                .contains("wiki.bambulab.com/en/hms/"));
+            assert_eq!(
+                state.hms_errors[1].message,
+                "HMS alert (0201-0000-9999-9999)"
+            );
         }
 
         #[test]

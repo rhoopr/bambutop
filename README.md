@@ -36,8 +36,9 @@ Any Bambu printer that supports LAN mode should work. If yours isn't listed and 
 
 Bambutop optionally reads Bambu Studio's downloaded English HMS tables. It prefers
 `hms_en_<serial prefix>.json` for the printer model, then `hms_en.json`. No vendor
-tables are bundled or downloaded by bambutop. Unknown alerts show their full HMS
-identifier and a Bambu wiki link rather than guessing from a partial code.
+tables are bundled or downloaded by bambutop. Alerts without a description show
+the module that raised them and the full HMS code, for example
+`AMS alert (0700-2000-0002-0001)`. You can search for that code on the Bambu wiki.
 
 The default directory is `BambuStudio/hms` beneath your platform's configuration
 directory (on Linux, typically `~/.config/BambuStudio/hms`). If your Bambu Studio
@@ -50,6 +51,7 @@ BAMBUTOP_HMS_DIR="/path/to/BambuStudio/hms" bambutop
 Tables are cached on first use; restart bambutop after downloading or changing
 them. Missing or malformed tables do not prevent monitoring. Maintenance alerts
 appear as `INFO`, warnings as `WARN`, and errors as `ERR` in the overview.
+`INFO` alerts show a toast but don't send a desktop notification.
 
 ## Installation
 

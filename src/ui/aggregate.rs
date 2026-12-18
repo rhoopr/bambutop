@@ -9,7 +9,7 @@ use super::common::{
 };
 use super::{STALE_CRITICAL_SECS, STALE_WARNING_SECS};
 use crate::app::App;
-use crate::printer::{PrinterState, MODEL_UNKNOWN};
+use crate::printer::{PrinterState, HMS_SEVERITY_INFO, HMS_SEVERITY_WARNING, MODEL_UNKNOWN};
 use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
@@ -268,9 +268,17 @@ fn render_info_row(
         (Cow::Borrowed("--"), Color::DarkGray)
     } else if state.hms_errors.is_empty() {
         (Cow::Borrowed("OK"), Color::Green)
-    } else if state.hms_errors.iter().all(|e| e.severity == 0) {
+    } else if state
+        .hms_errors
+        .iter()
+        .all(|e| e.severity == HMS_SEVERITY_INFO)
+    {
         (Cow::Borrowed("INFO"), Color::Cyan)
-    } else if state.hms_errors.iter().all(|e| e.severity <= 1) {
+    } else if state
+        .hms_errors
+        .iter()
+        .all(|e| e.severity <= HMS_SEVERITY_WARNING)
+    {
         (Cow::Borrowed("WARN"), Color::Yellow)
     } else {
         (Cow::Borrowed("ERR"), Color::Red)

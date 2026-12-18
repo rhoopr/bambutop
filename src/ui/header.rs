@@ -8,7 +8,7 @@ use super::common::{
     WIFI_MEDIUM_THRESHOLD, WIFI_STRONG_THRESHOLD,
 };
 use crate::app::App;
-use crate::printer::{PrinterState, MODEL_UNKNOWN};
+use crate::printer::{PrinterState, HMS_SEVERITY_INFO, HMS_SEVERITY_WARNING, MODEL_UNKNOWN};
 use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
@@ -25,11 +25,6 @@ const SECS_PER_MINUTE: u64 = 60;
 const SECS_PER_HOUR: u64 = 3600;
 /// Seconds per day for time formatting
 const SECS_PER_DAY: u64 = 86_400;
-
-/// HMS severity level considered a warning (yellow)
-const HMS_SEVERITY_WARNING: u8 = 1;
-/// HMS severity level considered a serious error (light red)
-const HMS_SEVERITY_ERROR: u8 = 2;
 
 /// Renders the header panel as a single unified box.
 ///
@@ -101,10 +96,9 @@ pub fn render(frame: &mut Frame, app: &App, printer_state: &PrinterState, area: 
     } else if !printer_state.hms_errors.is_empty() {
         for error in &printer_state.hms_errors {
             let severity_color = match error.severity {
-                0 => Color::Cyan,
+                HMS_SEVERITY_INFO => Color::Cyan,
                 HMS_SEVERITY_WARNING => Color::Yellow,
-                HMS_SEVERITY_ERROR => Color::LightRed,
-                _ => Color::Red,
+                _ => Color::LightRed,
             };
             let relative_time = format_relative_time(error.received_at);
             let error_code = format!(
@@ -373,20 +367,6 @@ mod tests {
             // -49 > -50, so should be strong (green)
             let spans = render_wifi_signal("-49dBm");
             assert_eq!(spans[1].style.fg, Some(Color::Green));
-        }
-    }
-
-    mod hms_severity_constants_tests {
-        use super::*;
-
-        #[test]
-        fn severity_warning_is_one() {
-            assert_eq!(HMS_SEVERITY_WARNING, 1);
-        }
-
-        #[test]
-        fn severity_error_is_two() {
-            assert_eq!(HMS_SEVERITY_ERROR, 2);
         }
     }
 }

@@ -53,24 +53,9 @@ fn load_tables(dir: &Path) -> Tables {
 }
 
 fn lookup<'a>(tables: &'a Tables, model: &str, attr: u32, code: u32) -> Option<&'a str> {
-    use crate::printer::*;
-    let prefix = match model {
-        MODEL_P2S => "22E",
-        MODEL_P1S => "01P",
-        MODEL_P1P => "01S",
-        MODEL_X1C => "00M",
-        MODEL_X1E => "03W",
-        MODEL_A1 => "039",
-        MODEL_A1_MINI => "030",
-        MODEL_H2C => "31B",
-        MODEL_H2S => "093",
-        MODEL_H2D => "094",
-        MODEL_H2D_PRO => "239",
-        _ => "",
-    };
     let key = format!("{attr:08X}{code:08X}");
-    tables
-        .get(&format!("hms_en_{prefix}.json"))
+    crate::printer::serial_prefix_for_model(model)
+        .and_then(|prefix| tables.get(&format!("hms_en_{prefix}.json")))
         .and_then(|t| t.get(&key))
         .or_else(|| tables.get("hms_en.json").and_then(|t| t.get(&key)))
         .map(String::as_str)
@@ -82,10 +67,28 @@ pub fn description(model: &str, attr: u32, code: u32) -> Option<String> {
     lookup(tables, model, attr, code).map(str::to_owned)
 }
 
-/// Link unknown identifiers without guessing from a partial code.
+/// Name of the module that raised an alert, from the top byte of `attr`.
+///
+/// Only IDs with a well-established meaning are named.
+fn module_name(attr: u32) -> Option<&'static str> {
+    match attr >> 24 {
+        0x03 => Some("Motion controller"),
+        0x05 => Some("Mainboard"),
+        0x07 => Some("AMS"),
+        0x08 => Some("Toolhead"),
+        0x0C => Some("Camera"),
+        _ => None,
+    }
+}
+
+/// Short message for an alert with no known description.
+///
+/// Names the module rather than guessing from a partial code, and includes
+/// the full identifier in the dashed form Bambu's wiki search expects.
 pub fn fallback(attr: u32, code: u32) -> String {
     format!(
-        "HMS {attr:08X}{code:08X}: https://wiki.bambulab.com/en/hms/{:04x}_{:04x}_{:04x}_{:04x}",
+        "{} alert ({:04X}-{:04X}-{:04X}-{:04X})",
+        module_name(attr).unwrap_or("HMS"),
         attr >> 16,
         attr & 0xffff,
         code >> 16,
@@ -129,7 +132,16 @@ mod tests {
             lookup(&tables, crate::printer::MODEL_A1, 0x05010400, 0x00030002),
             Some("Generic")
         );
-        assert_eq!(lookup(&tables, "unknown", 0, 0), None);
+        assert_eq!(
+            lookup(
+                &tables,
+                crate::printer::MODEL_UNKNOWN,
+                0x05010400,
+                0x00030002
+            ),
+            Some("Generic")
+        );
+        assert_eq!(lookup(&tables, crate::printer::MODEL_UNKNOWN, 0, 0), None);
     }
     #[test]
     fn missing_directory_is_optional() {
@@ -139,9 +151,18 @@ mod tests {
         .is_empty());
     }
     #[test]
-    fn unknown_identifier_links_to_full_code() {
-        let text = fallback(0x05010400, 0x00030002);
-        assert!(text.contains("0501040000030002"));
-        assert!(text.ends_with("0501_0400_0003_0002"));
+    fn fallback_names_module_and_full_identifier() {
+        assert_eq!(
+            fallback(0x07002000, 0x00020001),
+            "AMS alert (0700-2000-0002-0001)"
+        );
+        assert_eq!(
+            fallback(0x0C000300, 0x00030004),
+            "Camera alert (0C00-0300-0003-0004)"
+        );
+        assert_eq!(
+            fallback(0x12002000, 0x00020001),
+            "HMS alert (1200-2000-0002-0001)"
+        );
     }
 }
