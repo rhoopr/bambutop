@@ -5,6 +5,35 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.2] - 2026-12-18
+
+### Added
+
+- HMS alert descriptions from Bambu Studio's downloaded tables, if installed (default `~/.config/BambuStudio/hms` on Linux, or set `BAMBUTOP_HMS_DIR`). Model-specific tables are preferred over the generic one ([#27])
+
+### Changed
+
+- Removed the built-in HMS description list, which matched on half the code and could show the wrong text. Alerts without a description now show the module and full code, e.g. `AMS alert (0700-2000-0002-0001)` ([#27])
+- Informational HMS alerts (maintenance reminders) show an info toast and no longer send a desktop notification ([#27])
+
+### Fixed
+
+- P2S chamber temperature showing 0°C; it is now read from the printer's `device.ctc.info.temp` field ([#25])
+- HMS severity decoded from the wrong field. The overview now shows `INFO`, `WARN` or `ERR` to match the alert ([#27])
+
+## [1.0.1] - 2026-04-25
+
+### Changed
+
+- Fan display simplified to `Part: 100%` format, removing the `◆` separators
+
+### Fixed
+
+- Firmware upgrade overlay appearing during an active print
+- Heatbreak fan row shown on P1S, P1P, A1 and A1 Mini, which have no heatbreak fan
+- Elapsed time showing `--:--` when `gcode_start_time` is unavailable
+- Demo mode printers with truncated model names breaking capability detection
+
 ## [1.0.0] - 2026-03-28
 
 ### Added
@@ -163,6 +192,10 @@ Initial release.
 - Automated release builds for macOS (Apple Silicon, Intel) and Linux x86_64
 
 [#20]: https://github.com/rhoopr/bambutop/issues/20
+[#25]: https://github.com/rhoopr/bambutop/pull/25
+[#27]: https://github.com/rhoopr/bambutop/pull/27
+[1.0.2]: https://github.com/rhoopr/bambutop/compare/v1.0.1...v1.0.2
+[1.0.1]: https://github.com/rhoopr/bambutop/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/rhoopr/bambutop/compare/v0.4.2...v1.0.0
 [0.4.2]: https://github.com/rhoopr/bambutop/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/rhoopr/bambutop/compare/v0.4.0...v0.4.1
